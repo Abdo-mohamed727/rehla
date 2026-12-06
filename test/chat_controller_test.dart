@@ -1,41 +1,36 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genui/genui.dart' as genui;
 import 'package:rehla/features/chat/chat_controller.dart';
+import 'package:rehla/features/chat/chat_message.dart';
 import 'package:rehla/features/chat/chat_screen.dart';
-import 'package:rehla/genui/ai_service.dart';
+import 'package:rehla/genui/travel_ai.dart';
+import 'package:rehla/genui/travel_catalog.dart';
 
 void main() {
-  test('messages are exposed as an unmodifiable list', () {
-    final controller = ChatController(aiService: _FakeAiService());
+  test('sendMessage adds user text and streamed AI text', () async {
+    final travelAi = _FakeTravelAi();
+    final controller = ChatController(travelAi: travelAi);
     addTearDown(controller.dispose);
 
-    expect(
-      () => controller.messages.add(controller.messages.first),
-      throwsUnsupportedError,
-    );
-  });
-
-  test('sendMessage adds the user message and the AI reply', () async {
-    final service = _FakeAiService();
-    final controller = ChatController(aiService: service);
-    addTearDown(controller.dispose);
-
-    final sendFuture = controller.sendMessage('Plan a trip');
-
-    expect(controller.isLoading, isTrue);
-    expect(controller.messages.last.text, 'Plan a trip');
-    expect(controller.messages.last.isUser, isTrue);
-
-    await sendFuture;
+    await controller.sendMessage('Plan a trip');
 
     expect(controller.isLoading, isFalse);
-    expect(controller.messages.last.text, 'Reply to Plan a trip');
-    expect(controller.messages.last.isUser, isFalse);
+    expect(controller.messages[1], isA<ChatMessage>());
+    expect((controller.messages[1] as ChatMessage).text, 'Plan a trip');
+    expect((controller.messages[1] as ChatMessage).isUser, isTrue);
+    expect(
+      (controller.messages[2] as ChatMessage).text,
+      'Reply to Plan a trip',
+    );
+    expect((controller.messages[2] as ChatMessage).isUser, isFalse);
   });
 
-  test('retry resends the last user message after a failure', () async {
-    final service = _FakeAiService()..failNextRequest = true;
-    final controller = ChatController(aiService: service);
+  test('retry resends the last user message after an error', () async {
+    final travelAi = _FakeTravelAi()..failNextRequest = true;
+    final controller = ChatController(travelAi: travelAi);
     addTearDown(controller.dispose);
 
     await controller.sendMessage('Plan a trip');
@@ -45,47 +40,73 @@ void main() {
 
     await controller.retryLastMessage();
 
-    expect(service.sentMessages, ['Plan a trip', 'Plan a trip']);
+    expect(travelAi.sentMessages, ['Plan a trip', 'Plan a trip']);
     expect(controller.errorMessage, isNull);
     expect(
-      controller.messages.where((message) => message.isUser),
+      controller.messages.whereType<ChatMessage>().where(
+        (message) => message.isUser,
+      ),
       hasLength(1),
     );
-    expect(controller.messages.last.text, 'Reply to Plan a trip');
+    expect(controller.messages.last, isA<ChatMessage>());
+    expect(
+      (controller.messages.last as ChatMessage).text,
+      'Reply to Plan a trip',
+    );
   });
 
-  testWidgets('screen offers retry after a service error', (tester) async {
-    final service = _FakeAiService()..failNextRequest = true;
-    await tester.pumpWidget(MaterialApp(home: ChatScreen(aiService: service)));
+  testWidgets('screen offers retry after a GenUI transport error', (
+    tester,
+  ) async {
+    final travelAi = _FakeTravelAi()..failNextRequest = true;
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(travelAi: travelAi)));
 
     await tester.enterText(find.byType(TextField), 'Plan a trip');
     await tester.tap(find.byIcon(Icons.send_rounded));
-    await tester.pump();
     await tester.pump();
 
     expect(find.text('Retry'), findsOneWidget);
     expect(find.textContaining('Unable to get a reply'), findsOneWidget);
 
     await tester.tap(find.text('Retry'));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(find.text('Reply to Plan a trip'), findsOneWidget);
-    expect(service.sentMessages, ['Plan a trip', 'Plan a trip']);
+    expect(travelAi.sentMessages, ['Plan a trip', 'Plan a trip']);
   });
 }
 
-class _FakeAiService implements AiService {
+class _FakeTravelAi implements TravelAi {
+  final _eventsController = StreamController<genui.ConversationEvent>.broadcast(
+    sync: true,
+  );
+  final _surfaceController = genui.SurfaceController(catalogs: [travelCatalog]);
   final List<String> sentMessages = [];
   var failNextRequest = false;
 
   @override
-  Future<String> sendMessage(String text) async {
+  genui.SurfaceController get surfaceController => _surfaceController;
+
+  @override
+  Stream<genui.ConversationEvent> get events => _eventsController.stream;
+
+  @override
+  Future<void> sendUserMessage(String text) async {
     sentMessages.add(text);
     if (failNextRequest) {
       failNextRequest = false;
-      throw StateError('Simulated service failure');
+      _eventsController.add(
+        genui.ConversationError(StateError('Simulated service failure')),
+      );
+      return;
     }
-    return 'Reply to $text';
+
+    _eventsController.add(genui.ConversationContentReceived('Reply to $text'));
+  }
+
+  @override
+  void dispose() {
+    _eventsController.close();
+    _surfaceController.dispose();
   }
 }

@@ -1,4 +1,8 @@
-class ChatMessage {
+sealed class ChatListItem {
+  const ChatListItem();
+}
+
+class ChatMessage extends ChatListItem {
   const ChatMessage({
     required this.id,
     required this.text,
@@ -10,4 +14,10 @@ class ChatMessage {
   final String text;
   final bool isUser;
   final DateTime createdAt;
+}
+
+class ChatSurface extends ChatListItem {
+  const ChatSurface({required this.surfaceId});
+
+  final String surfaceId;
 }
