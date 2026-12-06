@@ -2,7 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:rehla/features/chat/chat_screen.dart';
 import 'package:rehla/firebase_options.dart';
-import 'package:rehla/genui/ai_service.dart';
+import 'package:rehla/genui/travel_ai.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,7 +19,7 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'Flutter Demo',
       theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.deepPurple)),
-      home: RehlaChatApp(aiService: FirebaseAiService()),
+      home: RehlaChatApp(travelAi: TravelAi()),
     );
   }
 }

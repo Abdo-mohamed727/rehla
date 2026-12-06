@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import 'package:rehla/genui/ai_service.dart';
+import 'package:genui/genui.dart' as genui;
+import 'package:rehla/genui/travel_ai.dart';
 
 import 'chat_message.dart';
 
 class ChatController extends ChangeNotifier {
-  ChatController({required this.aiService});
+  ChatController({required this.travelAi}) {
+    _eventsSubscription = travelAi.events.listen(_handleConversationEvent);
+  }
 
-  final AiService aiService;
-  final List<ChatMessage> _messages = [
+  final TravelAi travelAi;
+  final List<ChatListItem> _messages = [
     ChatMessage(
       id: 'welcome',
       text: 'Hi! I’m your travel assistant. Where would you like to go?',
@@ -15,16 +20,18 @@ class ChatController extends ChangeNotifier {
       createdAt: DateTime.now(),
     ),
   ];
+  late final StreamSubscription<genui.ConversationEvent> _eventsSubscription;
   var _nextMessageId = 0;
   var _isDisposed = false;
   var _isLoading = false;
   String? _errorMessage;
   String? _lastUserMessage;
+  String? _currentAiTextMessageId;
 
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
-  List<ChatMessage> get messages => List<ChatMessage>.unmodifiable(_messages);
+  List<ChatListItem> get messages => List<ChatListItem>.unmodifiable(_messages);
 
   Future<void> sendMessage(String text) async {
     if (_isLoading || _isDisposed) return;
@@ -38,7 +45,7 @@ class ChatController extends ChangeNotifier {
       ),
     );
     _lastUserMessage = text;
-    await _requestReply(text);
+    await _sendRequest(text);
   }
 
   Future<void> retryLastMessage() async {
@@ -47,26 +54,18 @@ class ChatController extends ChangeNotifier {
     final text = _lastUserMessage;
     if (text == null) return;
 
-    await _requestReply(text);
+    _removeCurrentAiText();
+    await _sendRequest(text);
   }
 
-  Future<void> _requestReply(String text) async {
+  Future<void> _sendRequest(String text) async {
+    _currentAiTextMessageId = null;
     _errorMessage = null;
     _isLoading = true;
     notifyListeners();
 
     try {
-      final reply = await aiService.sendMessage(text);
-      if (_isDisposed) return;
-
-      _messages.add(
-        ChatMessage(
-          id: 'message-${_nextMessageId++}',
-          text: reply,
-          isUser: false,
-          createdAt: DateTime.now(),
-        ),
-      );
+      await travelAi.sendUserMessage(text);
     } catch (error) {
       if (!_isDisposed) {
         _errorMessage = 'Unable to get a reply. Please retry. $error';
@@ -79,9 +78,71 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  void _handleConversationEvent(genui.ConversationEvent event) {
+    if (_isDisposed) return;
+
+    if (event is genui.ConversationSurfaceAdded) {
+      _removeCurrentAiText();
+      _messages.add(ChatSurface(surfaceId: event.surfaceId));
+      notifyListeners();
+    } else if (event is genui.ConversationSurfaceRemoved) {
+      _messages.removeWhere(
+        (item) => item is ChatSurface && item.surfaceId == event.surfaceId,
+      );
+      notifyListeners();
+    } else if (event is genui.ConversationContentReceived) {
+      _appendAiText(event.text);
+    } else if (event is genui.ConversationError) {
+      _errorMessage = 'Unable to get a reply. Please retry. ${event.error}';
+      notifyListeners();
+    }
+  }
+
+  void _appendAiText(String text) {
+    if (text.isEmpty) return;
+
+    final messageId = _currentAiTextMessageId;
+    final index = messageId == null
+        ? -1
+        : _messages.indexWhere(
+            (item) => item is ChatMessage && item.id == messageId,
+          );
+    if (index < 0) {
+      final message = ChatMessage(
+        id: 'message-${_nextMessageId++}',
+        text: text,
+        isUser: false,
+        createdAt: DateTime.now(),
+      );
+      _currentAiTextMessageId = message.id;
+      _messages.add(message);
+    } else {
+      final previous = _messages[index] as ChatMessage;
+      _messages[index] = ChatMessage(
+        id: previous.id,
+        text: previous.text + text,
+        isUser: false,
+        createdAt: previous.createdAt,
+      );
+    }
+    notifyListeners();
+  }
+
+  void _removeCurrentAiText() {
+    final messageId = _currentAiTextMessageId;
+    if (messageId == null) return;
+
+    _messages.removeWhere(
+      (item) => item is ChatMessage && item.id == messageId,
+    );
+    _currentAiTextMessageId = null;
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
+    unawaited(_eventsSubscription.cancel());
+    travelAi.dispose();
     super.dispose();
   }
 }

@@ -1,15 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:rehla/genui/ai_service.dart';
+import 'package:genui/genui.dart' as genui;
+import 'package:rehla/features/trips/services/trip_photo_service.dart';
+import 'package:rehla/genui/travel_ai.dart';
 
 import 'chat_controller.dart';
 import 'chat_message.dart';
 
 class RehlaChatApp extends StatelessWidget {
-  const RehlaChatApp({super.key, required this.aiService});
+  const RehlaChatApp({super.key, required this.travelAi});
 
-  final AiService aiService;
+  final TravelAi travelAi;
 
   @override
   Widget build(BuildContext context) {
@@ -23,15 +25,18 @@ class RehlaChatApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: ChatScreen(aiService: aiService),
+      home: TripPhotoServiceScope(
+        service: const FirebaseTripPhotoService(),
+        child: ChatScreen(travelAi: travelAi),
+      ),
     );
   }
 }
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.aiService});
+  const ChatScreen({super.key, required this.travelAi});
 
-  final AiService aiService;
+  final TravelAi travelAi;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -45,7 +50,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _chatController = ChatController(aiService: widget.aiService);
+    _chatController = ChatController(travelAi: widget.travelAi);
   }
 
   @override
@@ -136,7 +141,19 @@ class _ChatScreenState extends State<ChatScreen> {
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final message = messages[index];
-                    return _MessageBubble(message: message);
+                    return switch (message) {
+                      ChatMessage() => _MessageBubble(message: message),
+                      ChatSurface() => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: genui.Surface(
+                            surfaceContext: widget.travelAi.surfaceController
+                                .contextFor(message.surfaceId),
+                          ),
+                        ),
+                      ),
+                    };
                   },
                 );
               },
